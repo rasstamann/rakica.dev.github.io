@@ -1,17 +1,14 @@
 import { describe, it, expect, mock, beforeEach } from 'bun:test';
 import type { Request, Response } from 'express';
+import { createContactHandler, contactSchema } from './contact';
 
 let mockSendError: Error | null = null;
 const sendContactEmailSpy = mock(() =>
   mockSendError ? Promise.reject(mockSendError) : Promise.resolve(undefined),
 );
 
-// Must be called before the module under test is imported
-mock.module('../lib/mailer', () => ({
-  sendContactEmail: sendContactEmailSpy,
-}));
-
-const { postContactHandler, contactSchema } = await import('./contact');
+// The handler takes its mailer as an argument, so the stub stays local to this file.
+const postContactHandler = createContactHandler(sendContactEmailSpy);
 
 function makeMockReq(body: unknown): Request {
   return { body } as unknown as Request;
