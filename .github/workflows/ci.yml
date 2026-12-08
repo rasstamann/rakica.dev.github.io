@@ -81,6 +81,7 @@ jobs:
     if: github.ref == 'refs/heads/main' && github.event_name == 'push'
     permissions:
       contents: read
+      actions: read
       artifact-metadata: read
       pages: write
       id-token: write
