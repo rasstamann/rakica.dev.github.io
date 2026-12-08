@@ -80,6 +80,8 @@ jobs:
     needs: [client-ci, server-ci]
     if: github.ref == 'refs/heads/main' && github.event_name == 'push'
     permissions:
+      contents: read
+      artifact-metadata: read
       pages: write
       id-token: write
     environment:
