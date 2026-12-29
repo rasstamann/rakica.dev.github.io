@@ -1,5 +1,7 @@
 import { describe, it, expect, mock, beforeEach } from 'bun:test';
 import type { Request, Response } from 'express';
+import { createGetProjectsHandler, flattenProject } from './projects';
+import type { ProjectFinder } from './projects';
 
 // --- mock project data (locale-keyed shape, as stored in DB) ---
 const mockProjectData = [
@@ -31,11 +33,10 @@ const selectSpy = mock(() => ({ lean: leanSpy }));
 const sortSpy = mock(() => ({ select: selectSpy }));
 const findSpy = mock(() => ({ sort: sortSpy }));
 
-mock.module('../models/Project', () => ({
-  default: { find: findSpy },
-}));
-
-const { getProjectsHandler, flattenProject } = await import('./projects');
+// The stub is passed to the handler rather than registered with mock.module, which would
+// be global to the test process and outlive this file (see #16, #17, #23).
+const projectsStub = { find: findSpy } as unknown as ProjectFinder;
+const getProjectsHandler = createGetProjectsHandler(projectsStub);
 
 // --- helpers ---
 function makeMockReq(lang?: string): Request {

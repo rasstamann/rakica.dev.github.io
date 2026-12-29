@@ -1,37 +1,62 @@
-import { describe, it, expect, mock, beforeEach } from 'bun:test';
+import { describe, it, expect, mock, beforeEach, afterEach } from 'bun:test';
+import { createSendContactEmail, getClient } from './mailer';
+import type { EmailClient } from './mailer';
 
 let mockError: { message: string } | null = null;
 const sendSpy = mock((_opts: Record<string, unknown>) =>
   Promise.resolve(mockError ? { data: null, error: mockError } : { data: { id: '123' }, error: null }),
 );
 
-// Must be called before the module under test is imported
-mock.module('resend', () => ({
-  Resend: class {
-    emails = { send: sendSpy };
-  },
-}));
-
-// The mailer builds its Resend client lazily and memoises it. Start with no key so the
-// missing-key test below sees an unbuilt client; it is declared first for that reason.
-delete process.env.RESEND_API_KEY;
-
-const { sendContactEmail } = await import('./mailer');
+// The stub client is passed to the sender rather than registered with
+// mock.module('resend'), which would be global to the test process and outlive this
+// file (see #16, #17, #23).
+const clientStub = { emails: { send: sendSpy } } as unknown as EmailClient;
+const sendContactEmail = createSendContactEmail(() => clientStub);
 
 const input = { senderEmail: 'visitor@example.com', subject: 'Hello', message: 'Hi there' };
 
-describe('sendContactEmail without RESEND_API_KEY', () => {
-  it('rejects instead of throwing at import time', async () => {
-    await expect(sendContactEmail(input)).rejects.toThrow('RESEND_API_KEY is not set');
+describe('getClient without RESEND_API_KEY', () => {
+  let savedKey: string | undefined;
+
+  beforeEach(() => {
+    savedKey = process.env.RESEND_API_KEY;
+    delete process.env.RESEND_API_KEY;
+  });
+
+  afterEach(() => {
+    if (savedKey === undefined) {
+      delete process.env.RESEND_API_KEY;
+    } else {
+      process.env.RESEND_API_KEY = savedKey;
+    }
+  });
+
+  it('throws rather than returning an unusable client', () => {
+    // The real production factory, so the missing-key path stays covered after the
+    // client itself became injectable. It throws before memoising, so a later call
+    // with a key set still builds a client.
+    expect(() => getClient()).toThrow('RESEND_API_KEY is not set');
+  });
+
+  it('rejects instead of throwing synchronously when wired into the sender', async () => {
+    const sendWithRealFactory = createSendContactEmail(getClient);
+
+    await expect(sendWithRealFactory(input)).rejects.toThrow('RESEND_API_KEY is not set');
     expect(sendSpy).not.toHaveBeenCalled();
   });
 });
 
 describe('sendContactEmail', () => {
   beforeEach(() => {
-    process.env.RESEND_API_KEY = 'test-key';
     mockError = null;
     sendSpy.mockClear();
+  });
+
+  it('builds the client at send time, not at creation time', () => {
+    const factory = mock(() => clientStub);
+    createSendContactEmail(factory);
+
+    expect(factory).not.toHaveBeenCalled();
   });
 
   it('sends with a fixed From address and the sender email as Reply-To only', async () => {

@@ -1,5 +1,7 @@
 import { describe, it, expect, mock, beforeEach } from 'bun:test';
 import type { Request, Response } from 'express';
+import { createGetMeHandler, resolveLocale, flattenProfile } from './me';
+import type { ProfileFinder } from './me';
 
 // --- mock profile data (locale-keyed shape, as stored in DB) ---
 const mockProfileData = {
@@ -37,12 +39,10 @@ const leanSpy = mock(() =>
 const selectSpy = mock(() => ({ lean: leanSpy }));
 const findOneSpy = mock(() => ({ select: selectSpy }));
 
-// Must be called before the module under test is imported
-mock.module('../models/Profile', () => ({
-  default: { findOne: findOneSpy },
-}));
-
-const { getMeHandler, resolveLocale, flattenProfile } = await import('./me');
+// The stub is passed to the handler rather than registered with mock.module, which would
+// be global to the test process and outlive this file (see #16, #17, #23).
+const profilesStub = { findOne: findOneSpy } as unknown as ProfileFinder;
+const getMeHandler = createGetMeHandler(profilesStub);
 
 // --- helpers ---
 function makeMockReq(lang?: string): Request {

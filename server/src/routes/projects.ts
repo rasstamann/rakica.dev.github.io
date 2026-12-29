@@ -18,17 +18,41 @@ function flattenProject(project: IProject, locale: ReturnType<typeof resolveLoca
   };
 }
 
-export async function getProjectsHandler(req: Request, res: Response): Promise<void> {
-  try {
-    const locale = resolveLocale(req.query?.lang);
-    const projects = await Project.find().sort({ order: 1 }).select('-_id -__v').lean<IProject[]>();
+/**
+ * The narrow slice of a Mongoose model this handler uses. Declared structurally so the
+ * real `Project` model satisfies it and a test can pass a plain stub, without a
+ * `mock.module` override — those are global to the test process and outlive the file
+ * that registers them (see #16, #17, #23).
+ */
+export type ProjectFinder = {
+  find: () => {
+    sort: (order: Record<string, 1 | -1>) => {
+      select: (projection: string) => { lean: <R>() => PromiseLike<R | null> };
+    };
+  };
+};
 
-    res.json((projects ?? []).map((p) => flattenProject(p, locale)));
-  } catch (err) {
-    console.error('getProjectsHandler error:', err);
-    res.status(500).json({ error: 'Internal server error' });
-  }
+export function createGetProjectsHandler(
+  projectsModel: ProjectFinder,
+): (req: Request, res: Response) => Promise<void> {
+  return async function getProjectsHandler(req: Request, res: Response): Promise<void> {
+    try {
+      const locale = resolveLocale(req.query?.lang);
+      const projects = await projectsModel
+        .find()
+        .sort({ order: 1 })
+        .select('-_id -__v')
+        .lean<IProject[]>();
+
+      res.json((projects ?? []).map((p) => flattenProject(p, locale)));
+    } catch (err) {
+      console.error('getProjectsHandler error:', err);
+      res.status(500).json({ error: 'Internal server error' });
+    }
+  };
 }
+
+export const getProjectsHandler = createGetProjectsHandler(Project);
 
 export { flattenProject };
 
