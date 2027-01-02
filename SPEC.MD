@@ -712,10 +712,17 @@ This applies to `seed.ts` and to any direct MongoDB operation. When a structural
 - Dynamic `BASE_URL` for avatar and font assets
 - 72 client tests, 31 server tests
 
-### In Progress — Contact form
-- `POST /api/contact` — Resend email delivery, `zod` request validation, route-scoped rate limiter (5/hour) separate from the app-wide limiter, no MongoDB persistence
+### Completed — v0.8
+- Contact form: `POST /api/contact` — Resend email delivery, `zod` request validation, route-scoped rate limiter (5/hour) separate from the app-wide limiter, no MongoDB persistence
 - `ContactForm`/`ContactPage` components, `/contact` route, `StickyHeader` nav link
-- Blocked on production deploy: Cloudflare Email Routing (`rakica@rakica.dev` → Gmail) and Resend domain verification for `rakica.dev` — see `tasks/backlog.md` "Infra/DNS"
+- Mounted before the `requireDb` gate, so the form keeps working when MongoDB is unreachable
+- Both deploy blockers cleared: Cloudflare Email Routing (`rakica@rakica.dev` → Gmail) verified 2026-11-16, Resend domain verification for `rakica.dev` complete
+- Verified end-to-end in production 2026-12-30: `POST /api/contact` returns 200 with `RateLimit-Limit: 5`, an invalid `senderEmail` returns 400 `{"error":"Invalid request"}`, and the message was delivered to the inbox via Resend → Cloudflare Email Routing → Gmail
+
+### Completed — test isolation hardening
+- Route handlers and the mailer take their dependencies as arguments (`createGetMeHandler`, `createGetProjectsHandler`, `createRequireDb`, `createContactHandler`, `createSendContactEmail`), with production exports wired to the real model or client
+- No `mock.module` call remains in `server/src/**` — the overrides are global to the test process and outlive the file that registers them, which caused two order-dependent failures (issues #16, #17, #23)
+- CI and the local toolchain read one pinned Bun version from `.bun-version`
 
 ### Future Phases
 - Project detail page (`/projects/:slug`)
