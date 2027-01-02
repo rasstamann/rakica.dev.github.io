@@ -74,17 +74,28 @@ personal_presentation/
 │   ├── package.json
 │   └── src/
 │       ├── main.tsx
-│       ├── App.tsx                  # Router root; owns profile state for /
+│       ├── App.tsx                  # Router root; owns locale + heroInView state
 │       ├── types.ts                 # Shared Profile + Project types
+│       ├── utils/
+│       │   └── dateFormat.ts        # Locale-aware "YYYY-MM" formatting
 │       ├── pages/
 │       │   ├── HomePage.tsx         # Landing page: Hero + Links only
 │       │   ├── AboutPage.tsx        # CV page: Summary, Skills, Experience, Education
-│       │   └── ProjectsPage.tsx     # Fetches /api/projects, maps to ProjectCard
+│       │   ├── ProjectsPage.tsx     # Fetches /api/projects, maps to ProjectCard
+│       │   └── ContactPage.tsx      # Heading + ContactForm
 │       └── components/
 │           ├── Hero.tsx             # Name + tagline
 │           ├── Links.tsx            # GitHub, LinkedIn, email
 │           ├── Skills.tsx           # Tech stack tags
-│           └── ProjectCard.tsx      # Single project entry (title, description, links)
+│           ├── Summary.tsx          # "About me" paragraph
+│           ├── Experience.tsx       # Work history timeline
+│           ├── Education.tsx        # Education entries
+│           ├── DateRange.tsx        # Shared date-range rendering
+│           ├── ProjectCard.tsx      # Single project entry (title, description, links)
+│           ├── ContactForm.tsx      # POSTs to /api/contact; owns its own form state
+│           ├── StickyHeader.tsx     # Avatar, nav links, LocaleSwitcher
+│           ├── LocaleSwitcher.tsx   # EN/DE toggle
+│           └── SectionDivider.tsx   # Gradient divider
 │
 └── server/                          # Express + Bun + TypeScript
     ├── package.json
@@ -97,16 +108,22 @@ personal_presentation/
         ├── index.ts                 # Entry: connect DB, register middleware, start server
         ├── lib/
         │   ├── db.ts                # Mongoose connect helper
-        │   └── middleware.ts        # requireDb — returns 503 when DB unavailable
+        │   ├── middleware.ts        # requireDb — returns 503 when DB unavailable
+        │   ├── locale.ts            # resolveLocale + LocaleString flattening helper
+        │   ├── mailer.ts            # Resend delivery for the contact form
+        │   └── rateLimit.ts         # contactRateLimiter — 5/hour, route-scoped
         ├── models/
         │   ├── Profile.ts           # Mongoose model + TypeScript type
         │   └── Project.ts           # Mongoose model + TypeScript type
         ├── routes/
         │   ├── me.ts                # GET /api/me
-        │   └── projects.ts          # GET /api/projects
+        │   ├── projects.ts          # GET /api/projects
+        │   └── contact.ts           # POST /api/contact
         └── scripts/
             └── seed.ts              # Upserts profile + projects
 ```
+
+Each source file has a sibling `*.test.ts` / `*.test.tsx` where it is covered; those are omitted above. §11 lists the coverage.
 
 ---
 
@@ -202,7 +219,24 @@ Displays CV content:
 
 Fetched from `GET /api/me?lang=<locale>`. On failure, shows hardcoded fallback: current job (grapho-metronic) and BSc (University of Belgrade) only. Summary and skills are hidden when falling back.
 
-### 5.5 Seed Script (`bun run seed`)
+### 5.5 Contact Page (`/contact`)
+
+Displays a heading and a contact form. No data is fetched on mount — the page is entirely client-side until submit.
+
+The form collects `senderEmail` (type `email`, required), `subject` (required, `maxLength` 200) and `message` (required, `maxLength` 5000, 5 rows), mirroring the server-side `zod` constraints in §8. On submit it POSTs JSON to `/api/contact` and moves through four states:
+
+| State | Behaviour |
+|-------|-----------|
+| `idle` | Form shown |
+| `submitting` | Submit button disabled, label reads "Sending..." |
+| `success` | Form replaced by a confirmation and a "Send another" button that returns to `idle`; the three fields are cleared |
+| `error` | Inline message below the fields, form retained with the user's input |
+
+A 429 response shows "Too many requests. Please try again later."; any other failure shows a generic "Something went wrong. Please try again." The raw status text is never rendered.
+
+Navigation via the `StickyHeader` "Contact" link.
+
+### 5.6 Seed Script (`bun run seed`)
 
 Connects to MongoDB, upserts the placeholder profile document and all project documents (creates if absent, updates if present), logs the result, and exits with code 0.
 
@@ -427,7 +461,7 @@ CORS headers set by `cors` middleware using `ALLOWED_ORIGIN` env var.
 - Detects locale from `navigator.language` (`de-*` → `de`, all others → `en`); lifted to `useState`
 - Sidebars: two decorative gradient bars (`w-[3%]`, always visible) — green left, violet right
 - `StickyHeader` always rendered; `heroInView` boolean passed as prop to control avatar fade-in animation
-- Routes: `/`, `/about`, `/projects`
+- Routes: `/`, `/about`, `/projects`, `/contact`
 - `basename` set from `import.meta.env.BASE_URL` for correct routing on GitHub Pages
 
 ### `pages/HomePage.tsx`
@@ -449,10 +483,19 @@ CORS headers set by `cors` middleware using `ALLOWED_ORIGIN` env var.
 - On failure: shows hardcoded fallback project card (personal-presentation) — no error message rendered
 - Maps projects to `<ProjectCard>` components
 
+### `pages/ContactPage.tsx`
+- Takes no props and fetches nothing; renders the "Contact" heading and `<ContactForm>`
+- Not locale-aware — the form's labels and messages are English only
+
+### `components/ContactForm.tsx`
+- Takes no props; owns `senderEmail`, `subject`, `message` and a `Status` of `'idle' | 'submitting' | 'success' | 'error'`
+- POSTs JSON to `/api/contact`; clears the fields and swaps to a confirmation with a "Send another" button on success
+- Maps 429 to a rate-limit message and every other failure to a generic one — see §5.5
+
 ### `components/StickyHeader.tsx`
 - Always visible (no full-bar slide animation)
 - Positioned between sidebars: `left-[3%] right-[3%]`
-- Left: avatar (fades in when `heroInView=false`, links to `/`) + nav links (Home, About, Projects — always visible)
+- Left: avatar (fades in when `heroInView=false`, links to `/`) + nav links (Home, About, Projects, Contact — always visible, active route highlighted)
 - Right: `<LocaleSwitcher>` (always visible)
 - Props: `heroInView: boolean`, `locale`, `setLocale`
 
@@ -566,12 +609,33 @@ Test runner: `bun test` (built-in Bun test runner).
   - Returns empty array `[]` (not 404) when no projects exist
   - Strips `_id` and `__v` from each entry
   - Flattens `description` to the requested locale
+- **`routes/contact.test.ts`** — `contactSchema` and the handler:
+  - Schema accepts a valid payload; rejects an invalid email, an empty message, an email over 254 characters, and a missing subject
+  - Sends the email and returns 200 for a valid payload
+  - Returns 400 and does not send when the payload is invalid
+  - Returns 500 when sending fails
+- **`lib/mailer.test.ts`** — `sendContactEmail`:
+  - `getClient()` throws when `RESEND_API_KEY` is unset, and wired into the sender that surfaces as a rejection
+  - The client is built at send time, not at creation time
+  - `From` is the fixed verified sender and `senderEmail` is only ever `Reply-To`
+  - Subject and message reach the sent email; a Resend error becomes a throw
 - **`lib/db.test.ts`** — Verify connection helper exports expected interface
 - **`lib/middleware.test.ts`** — `requireDb` middleware:
   - Returns 503 when `readyState !== 1`
   - Calls `next()` when `readyState === 1`
+  - Reads the connection state per request, not once at creation
 
-Use `mock()` from `bun:test` to stub Mongoose model methods — no real DB calls in unit tests.
+**Dependencies are injected, never patched into the module registry.** A `mock.module()` override is global to the test process and outlives the file that registers it, which produced two order-dependent failures (issues #16, #17, #23). Each unit under test therefore takes its dependency as an argument, with the production export wired to the real one:
+
+| Factory | Production export |
+|---------|-------------------|
+| `createGetMeHandler(profiles)` | `getMeHandler = createGetMeHandler(Profile)` |
+| `createGetProjectsHandler(projectsModel)` | `getProjectsHandler = createGetProjectsHandler(Project)` |
+| `createContactHandler(sendEmail)` | `postContactHandler = createContactHandler(sendContactEmail)` |
+| `createSendContactEmail(clientFactory)` | `sendContactEmail = createSendContactEmail(getClient)` |
+| `createRequireDb(readConnectionState)` | `requireDb = createRequireDb(() => mongoose.connection.readyState)` |
+
+Tests pass plain stubs to those factories. Use `mock()` from `bun:test` for the stub functions themselves; do not call `mock.module()`. No real DB calls and no real email sends in unit tests.
 
 ### Client tests (`client/src/**/*.test.tsx`)
 
@@ -593,6 +657,13 @@ Use `mock()` from `bun:test` to stub Mongoose model methods — no real DB calls
   - Shows loading state initially
   - Renders one `ProjectCard` per project on success
   - Shows fallback project card on failed fetch (not an error message)
+- **`components/ContactForm.test.tsx`** — Render with mocked `fetch`:
+  - POSTs to `/api/contact` with the form values
+  - Shows a success message after a successful submit
+  - Shows an error message when the request fails
+  - Shows a rate-limit message on a 429 response
+  - Lets the user send another message after success
+- **`components/DateRange.test.tsx`**, **`components/LocaleSwitcher.test.tsx`**, **`components/Summary.test.tsx`**, **`components/Experience.test.tsx`**, **`components/Education.test.tsx`** — rendering and locale behaviour per component
 
 Use `@testing-library/react` + `happy-dom` (Bun-compatible).
 
@@ -601,6 +672,7 @@ Use `@testing-library/react` + `happy-dom` (Bun-compatible).
 - Visual/layout correctness — manual browser check
 - Mobile responsiveness — manual check via DevTools
 - Seed script — run manually; no unit test needed
+- `pages/ContactPage.tsx`, `pages/HomePage.tsx` and `components/StickyHeader.tsx` have no test file yet — a known gap, not a decision
 
 ---
 
